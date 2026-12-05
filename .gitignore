@@ -1,0 +1,5 @@
+/.env
+/models/
+*.gguf
+*.gguf.part
+__pycache__/
