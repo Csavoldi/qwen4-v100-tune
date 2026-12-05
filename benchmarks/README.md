@@ -36,6 +36,32 @@ These synthetic conversations used the production OpenAI-compatible endpoint ove
 
 The p95 gap between visible streaming chunks was 45–49 ms. When two cold requests arrived at once, code began streaming at 4.80 seconds and prose at 10.95 seconds. Both finished in 13.84 seconds, or 18.5 output tokens/s over the whole run including prefill and queueing.
 
+## Three-slot batch mode
+
+These trials used three slots, Q8_0 keys and values in the target KV cache, Flash Attention, a logical batch of 4096, and 512-token microbatches for the target and draft. The Q8_0 weights, 0.21 / 0.79 GPU split, and DFlash2 depth 7 stayed in place. The [three-slot recipe](../README.md#three-slot-batch-mode) lists the Compose changes.
+
+Three 64K slots passed a short concurrent test with 3,100 prompt tokens and 128 output tokens per slot. Three 80K slots passed a near-full test with 81,784 prompt tokens and 128 output tokens per slot.
+
+| Workload | 64K slots, short prefill / decode | 80K slots, near-full prefill / decode |
+| --- | ---: | ---: |
+| Code | 746 / 37.6 tok/s | 1,625 / 2.1 tok/s |
+| Prose | 666 / 43.1 tok/s | 1,485 / 2.7 tok/s |
+| Recall | 1,095 / 30.9 tok/s | 1,640 / 31.5 tok/s |
+
+The near-full run took 146 seconds in total. Code finished before the last prompt finished prefilling. The 2.1 and 2.7 tok/s rates include time spent waiting for prefill work in other slots. At 88K per slot the server ran out of GPU memory during concurrent prefill. At 96K it ran out during startup.
+
+### Decode after all three prompts are cached
+
+Each slot started with a 79,872-token prompt. On the second request, each reused 79,868 tokens, processed four prompt tokens, and returned 512 output tokens. All three began streaming about 2.6 seconds after submission.
+
+| Workload | Initial prefill | Decode while all three streams emitted tokens |
+| --- | ---: | ---: |
+| Code | 1,601 tok/s | 62.8 tok/s |
+| Prose | 840 tok/s | 24.3 tok/s |
+| Recall | 1,688 tok/s | 17.7 tok/s |
+
+Over the 8.14-second shared decode window, the server emitted **104.8 tok/s combined**. The recall answer was correct, and GPU 1 had 102 MiB free afterward. This was one run with three synthetic prompts.
+
 ## Reproduce the throughput runs
 
 The scripts use Python's standard library and call the same API as the original benchmarks.

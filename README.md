@@ -36,6 +36,27 @@ Compose defaults to a loopback bind. If your client runs on another machine, set
 
 The CUDA split leaves room on GPU 0 for the large per-layer embedding table. On the measured build, a 1,024-token microbatch ran out of memory during prefill at 128K. At the exact context limit, one prose request returned 122 of 128 requested tokens. Eight spare tokens let that prompt return all 128.
 
+## Three-slot batch mode
+
+Use three slots when several clients need to generate at once. With the Q8 model and an 8-bit target KV cache, three 80K slots passed a near-full concurrent test. GPU 1 had about 100 MiB free in that configuration. Three 64K slots left 768 MiB free after the short concurrent test, which makes 64K per slot a better starting point.
+
+In the Compose command list, replace the existing context, slot count, and target microbatch settings. Add the target KV cache and Flash Attention flags. Each flag and value goes on its own list line.
+
+~~~text
+--parallel 3
+--ctx-size 196608
+--ubatch-size 512
+--cache-type-k q8_0
+--cache-type-v q8_0
+--flash-attn on
+~~~
+
+Use `--ctx-size 245760` for the tested 80K-per-slot configuration. Both tests used a logical batch of 4096, a draft microbatch of 512, DFlash2 depth 7, and the 0.35 cutoff. Context is the total budget across all three slots, including generated tokens.
+
+For interactive traffic, try `--batch-size 2048` with `--ubatch-size 512` and compare prefill speed and p95 streaming gaps against 4096. Smaller logical batches may give active streams more frequent turns while long prompts prefill. `--no-cont-batching` gives streams already decoding priority and can make new prompts wait longer. Both options remain untested on this setup. [llama.cpp server flags](https://github.com/ggml-org/llama.cpp/blob/59b716523f1ba73be12a9f0f51eb4c072b7fa523/tools/server/README.md)
+
+With three 78K prompts already in cache, the server generated **104.8 tok/s combined** during the interval when all three streams emitted tokens. See [cold and warm three-slot results](benchmarks/README.md#three-slot-batch-mode).
+
 ## Build and model sources
 
 The image pins llama.cpp to `59b7165` and applies the Qwen4 attention-input capture change from `c57ff65`. The patch lets the draft read the hidden states it expects. The Dockerfile uses CUDA 12.9.1 and targets Volta SM70. The measurements came from the same source revisions in a Debian runtime with CUDA 12.8 libraries mounted from the host. Expect to recheck throughput and memory use if you build the standalone image. [llama.cpp base commit](https://github.com/ggml-org/llama.cpp/commit/59b716523f1ba73be12a9f0f51eb4c072b7fa523) · [Qwen4 DFlash2 patch](https://github.com/ggml-org/llama.cpp/pull/33695)
